@@ -19,6 +19,12 @@ LINEUPS_URL = "https://api.balldontlie.io/nba/v1/lineups"
 PROJECTED_URL = "https://api.balldontlie.io/nba/v1/projected_lineups"
 LINEUP_STATS_URL = "https://api.balldontlie.io/nba/v1/lineup_stats"
 INJURIES_URL = "https://api.balldontlie.io/v1/player_injuries"
+PLAYER_STATS_URL = "https://api.balldontlie.io/v1/stats"
+SEASON_AVERAGES_URL = "https://api.balldontlie.io/v1/season_averages/general"
+SHOT_CHARTS_URL = "https://api.balldontlie.io/nba/v1/shot_charts"
+
+
+
 
 SEASONS = (2025, 2026)
 CACHE_SECONDS = int(os.getenv("LINEUP_CACHE_SECONDS", "1800"))
@@ -519,6 +525,197 @@ def possession_weighted_stats(lineup_rows):
 
     return result
 
+
+def get_player_season_averages(player_id, season):
+    """Retrieve a player's regular-season averages for one season."""
+
+    rows = get_all_pages(
+        SEASON_AVERAGES_URL,
+        {
+            "season": season,
+            "season_type": "regular",
+            "type": "base",
+            "player_ids[]": player_id,
+            "per_page": 100,
+        }
+    )
+
+    if not rows:
+        return None
+
+    return {
+        "season": season,
+        "stats": rows[0].get("stats", {}),
+        "player": rows[0].get("player", {}),
+    }
+
+
+def get_player_game_logs(player_id, seasons):
+    """Retrieve individual game stats for a player across multiple seasons."""
+
+    return get_all_pages(
+        PLAYER_STATS_URL,
+        {
+            "player_ids[]": player_id,
+            "seasons[]": list(seasons),
+            "season_type": "regular",
+            "per_page": 100,
+        }
+    )
+    
+
+def get_player_shot_chart(player_id, seasons):
+    """Retrieve all regular-season shot attempts for a player."""
+    return get_all_pages(
+        SHOT_CHARTS_URL,
+        {
+            "player_ids[]": player_id,
+            "seasons[]": list(seasons),
+            "season_type": "regular",
+            "per_page": 100,
+        }
+    )
+
+
+
+def get_player_games_against_opponent(game_logs, opponent_team_id):
+    """Filter a player's game logs to games against a specific opponent."""
+
+    opponent_games = []
+
+    for row in game_logs:
+        game = row.get("game") or {}
+        team = row.get("team") or {}
+
+        home_team_id = game.get("home_team_id")
+        visitor_team_id = game.get("visitor_team_id")
+        player_team_id = team.get("id")
+
+        if opponent_team_id not in (home_team_id, visitor_team_id):
+            continue
+
+        if player_team_id == home_team_id:
+            opponent_id = visitor_team_id
+            player_score = game.get("home_team_score")
+            opponent_score = game.get("visitor_team_score")
+        elif player_team_id == visitor_team_id:
+            opponent_id = home_team_id
+            player_score = game.get("visitor_team_score")
+            opponent_score = game.get("home_team_score")
+        else:
+            continue
+
+        if opponent_id != opponent_team_id:
+            continue
+
+        stats = {
+            "date": game.get("date"),
+            "season": game.get("season"),
+            "opponent_team_id": opponent_id,
+            "player_score": player_score,
+            "opponent_score": opponent_score,
+            "result": (
+                "W" if player_score > opponent_score
+                else "L" if player_score < opponent_score
+                else "T"
+            ) if player_score is not None and opponent_score is not None else "—",
+            "min": row.get("min"),
+            "pts": row.get("pts"),
+            "reb": row.get("reb"),
+            "ast": row.get("ast"),
+            "stl": row.get("stl"),
+            "blk": row.get("blk"),
+            "turnover": row.get("turnover"),
+            "fgm": row.get("fgm"),
+            "fga": row.get("fga"),
+            "fg_pct": row.get("fg_pct"),
+            "fg3m": row.get("fg3m"),
+            "fg3a": row.get("fg3a"),
+            "fg3_pct": row.get("fg3_pct"),
+            "ftm": row.get("ftm"),
+            "fta": row.get("fta"),
+            "ft_pct": row.get("ft_pct"),
+            "plus_minus": row.get("plus_minus"),
+        }
+
+        opponent_games.append(stats)
+
+    opponent_games.sort(
+        key=lambda game: game.get("date") or "",
+        reverse=True
+    )
+
+    return opponent_games
+
+
+def build_player_profile_data(player_id, opponent_team_id):
+    """Build all data needed for an individual player profile."""
+
+    # Get the player's season averages.
+    season_averages = [
+        get_player_season_averages(player_id, season)
+        for season in SEASONS
+    ]
+
+    season_averages = [
+        row for row in season_averages if row is not None
+    ]
+
+    # Retrieve game logs for both seasons.
+    game_logs = get_player_game_logs(player_id, SEASONS)
+    
+    # Retrieve the player's shot chart data.
+    shot_chart = get_player_shot_chart(player_id, SEASONS)
+    print(f"Retrieved {len(shot_chart)} shots for player {player_id}")
+
+    # Keep only games against the selected opponent.
+    opponent_games = get_player_games_against_opponent(
+        game_logs,
+        opponent_team_id
+    )
+
+    # Separate opponent performances by season.
+    opponent_games_by_season = {
+        season: [
+            game for game in opponent_games
+            if game.get("season") == season
+        ]
+        for season in SEASONS
+    }
+
+    # Resolve the player's name and opponent's team name.
+    player = {}
+
+    for row in game_logs:
+        if row.get("player"):
+            player = row["player"]
+            break
+
+    if not player and season_averages:
+        player = season_averages[0].get("player", {})
+
+    _, team_names = get_reference_data([])
+
+    return {
+        "player_id": player_id,
+        "player": player,
+        "player_name": (
+            f'{player.get("first_name", "")} '
+            f'{player.get("last_name", "")}'
+        ).strip() or f"Player {player_id}",
+        "opponent_team_id": opponent_team_id,
+        "opponent_team_name": team_names.get(
+            opponent_team_id,
+            f"Team {opponent_team_id}"
+        ),
+        "season_averages": season_averages,
+        "opponent_games": opponent_games,
+        "opponent_games_by_season": opponent_games_by_season,
+        "shot_chart": shot_chart,
+    }
+
+
+
 def build_dashboard_data(game_date):
     games = get_games(game_date)
     if not games:
@@ -578,6 +775,37 @@ def build_dashboard_data(game_date):
         "seasons": SEASONS,
         "lineup_records": len(all_rows),
     }
+
+
+@app.route("/player/<int:player_id>/<int:opponent_team_id>")
+def player_profile(player_id, opponent_team_id):
+    try:
+        profile = build_player_profile_data(
+            player_id,
+            opponent_team_id
+        )
+
+        return render_template(
+            "player.html",
+            profile=profile,
+            error=None
+        )
+
+    except requests.HTTPError as exc:
+        detail = exc.response.text[:500] if exc.response is not None else str(exc)
+        return render_template(
+            "player.html",
+            profile=None,
+            error=f"Ball Don't Lie API error: {detail}"
+        ), 502
+
+    except (requests.RequestException, RuntimeError, ValueError, KeyError) as exc:
+        return render_template(
+            "player.html",
+            profile=None,
+            error=str(exc)
+        ), 500
+
 
 
 @app.route("/")

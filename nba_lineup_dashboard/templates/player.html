@@ -1,0 +1,653 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ profile.player_name }} | NBA EDGE</title>
+
+    <style>
+        :root {
+            --bg: #101827;
+            --panel: #19263a;
+            --panel-light: #22334d;
+            --border: #354966;
+            --text: #e8eef7;
+            --muted: #9aabc2;
+            --accent: #55a6ff;
+            --green: #35c98a;
+            --red: #ff7070;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            padding: 30px;
+            background: var(--bg);
+            color: var(--text);
+            font-family: Arial, sans-serif;
+        }
+
+
+
+        /* Shot chart */
+        .shot-chart-card {
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 20px;
+            margin-bottom: 25px;
+        }
+
+        .shot-chart-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 15px;
+            margin-bottom: 15px;
+        }
+
+        .shot-chart-header h3 {
+            margin: 0;
+            font-size: 17px;
+        }
+
+        .shot-filters {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .shot-filter {
+            background: var(--panel-light);
+            color: var(--muted);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 7px 13px;
+            cursor: pointer;
+            font-size: 12px;
+        }
+
+        .shot-filter:hover,
+        .shot-filter.active {
+            background: #294b73;
+            border-color: var(--accent);
+            color: white;
+        }
+
+        .court-container {
+            max-width: 650px;
+            margin: 0 auto;
+        }
+
+        .court-svg {
+            width: 100%;
+            height: auto;
+            display: block;
+            background: #d5b58a;
+            border-radius: 8px;
+        }
+
+        .court-lines {
+            fill: none;
+            stroke: #493b2c;
+            stroke-width: 2;
+        }
+
+        .shot-dot {
+            stroke: white;
+            stroke-width: 1.2;
+            opacity: 0.85;
+            cursor: pointer;
+            transition: r 0.15s, opacity 0.15s;
+        }
+
+        .shot-dot:hover {
+            r: 8;
+            opacity: 1;
+            stroke-width: 2;
+        }
+
+        .shot-made {
+            fill: #20c982;
+        }
+
+        .shot-missed {
+            fill: #ff626c;
+        }
+
+        .shot-legend {
+            display: flex;
+            justify-content: center;
+            gap: 25px;
+            margin-top: 15px;
+            color: var(--muted);
+            font-size: 13px;
+        }
+
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+        }
+
+        .legend-dot {
+            width: 11px;
+            height: 11px;
+            border-radius: 50%;
+        }
+
+        .shot-summary {
+            text-align: center;
+            color: var(--muted);
+            font-size: 13px;
+            margin-top: 12px;
+        }
+
+        .shot-empty {
+            text-align: center;
+            color: var(--muted);
+            padding: 35px 10px;
+        }
+
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        .back-link {
+            display: inline-block;
+            margin-bottom: 25px;
+            color: var(--accent);
+            text-decoration: none;
+            font-size: 14px;
+        }
+
+        .back-link:hover {
+            text-decoration: underline;
+        }
+
+        .player-header {
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 25px;
+            margin-bottom: 25px;
+        }
+
+        .player-header h1 {
+            margin: 0 0 8px;
+            font-size: 30px;
+        }
+
+        .player-header p {
+            margin: 0;
+            color: var(--muted);
+        }
+
+        h2 {
+            font-size: 20px;
+            margin: 30px 0 15px;
+        }
+
+        .season-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+            gap: 16px;
+        }
+
+        .card {
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 18px;
+            margin-bottom: 18px;
+        }
+
+        .card h3 {
+            margin: 0 0 15px;
+            font-size: 17px;
+        }
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 12px;
+        }
+
+        .stat {
+            background: var(--panel-light);
+            border-radius: 7px;
+            padding: 12px 8px;
+            text-align: center;
+        }
+
+        .stat-value {
+            font-size: 19px;
+            font-weight: bold;
+        }
+
+        .stat-label {
+            color: var(--muted);
+            font-size: 11px;
+            margin-top: 5px;
+        }
+
+        .table-wrapper {
+            overflow-x: auto;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 13px;
+            white-space: nowrap;
+        }
+
+        th {
+            color: var(--muted);
+            text-align: left;
+            font-weight: 600;
+            padding: 12px 10px;
+            border-bottom: 1px solid var(--border);
+        }
+
+        td {
+            padding: 12px 10px;
+            border-bottom: 1px solid #293b54;
+        }
+
+        tr:last-child td {
+            border-bottom: none;
+        }
+
+        .win {
+            color: var(--green);
+            font-weight: bold;
+        }
+
+        .loss {
+            color: var(--red);
+            font-weight: bold;
+        }
+
+        .muted {
+            color: var(--muted);
+        }
+
+        .empty {
+            color: var(--muted);
+            padding: 15px 0;
+            font-size: 13px;
+        }
+
+        .error {
+            background: #49272d;
+            border: 1px solid #8c414b;
+            color: #ffdce0;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+        }
+
+        @media (max-width: 600px) {
+            body {
+                padding: 16px;
+            }
+
+            .stats-grid {
+                grid-template-columns: repeat(2, 1fr);
+            }
+        }
+    </style>
+</head>
+
+<body>
+<div class="container">
+
+    <a class="back-link" href="{{ url_for('index') }}">
+        ← Back to NBA EDGE
+    </a>
+
+    {% if error %}
+        <div class="error">
+            {{ error }}
+        </div>
+    {% endif %}
+
+    {% if profile %}
+
+        <div class="player-header">
+            <h1>{{ profile.player_name }}</h1>
+            <p>
+                Player ID: {{ profile.player_id }}
+                &nbsp; | &nbsp;
+                Matchup vs. {{ profile.opponent_team_name }}
+            </p>
+        </div>
+
+        <h2>Season Averages</h2>
+
+        {% if profile.season_averages %}
+            <div class="season-grid">
+                {% for season in profile.season_averages %}
+                    {% set stats = season.stats %}
+
+                    <div class="card">
+                        <h3>{{ season.season }} Season</h3>
+
+                        <div class="stats-grid">
+                            <div class="stat">
+                                <div class="stat-value">{{ "%.1f"|format(stats.get("pts", 0) or 0) }}</div>
+                                <div class="stat-label">PTS</div>
+                            </div>
+
+                            <div class="stat">
+                                <div class="stat-value">{{ "%.1f"|format(stats.get("reb", 0) or 0) }}</div>
+                                <div class="stat-label">REB</div>
+                            </div>
+
+                            <div class="stat">
+                                <div class="stat-value">{{ "%.1f"|format(stats.get("ast", 0) or 0) }}</div>
+                                <div class="stat-label">AST</div>
+                            </div>
+
+                            <div class="stat">
+                                <div class="stat-value">{{ "%.1f"|format(stats.get("stl", 0) or 0) }}</div>
+                                <div class="stat-label">STL</div>
+                            </div>
+
+                            <div class="stat">
+                                <div class="stat-value">{{ "%.1f"|format(stats.get("blk", 0) or 0) }}</div>
+                                <div class="stat-label">BLK</div>
+                            </div>
+
+                            <div class="stat">
+                                <div class="stat-value">{{ "%.1f"|format(stats.get("fg_pct", 0) or 0) }}</div>
+                                <div class="stat-label">FG%</div>
+                            </div>
+
+                            <div class="stat">
+                                <div class="stat-value">{{ "%.1f"|format(stats.get("fg3_pct", 0) or 0) }}</div>
+                                <div class="stat-label">3P%</div>
+                            </div>
+
+                            <div class="stat">
+                                <div class="stat-value">{{ "%.1f"|format(stats.get("ft_pct", 0) or 0) }}</div>
+                                <div class="stat-label">FT%</div>
+                            </div>
+                        </div>
+                    </div>
+                {% endfor %}
+            </div>
+        {% else %}
+            <div class="card empty">
+                No season averages found.
+            </div>
+        {% endif %}
+
+
+        
+<h2>Shot Chart</h2>
+
+<div class="shot-chart-card">
+
+    <div class="shot-chart-header">
+        <h3>Shot Locations</h3>
+
+        <div class="shot-filters">
+            <button class="shot-filter active" data-season="all">
+                All Seasons
+            </button>
+            <button class="shot-filter" data-season="2026">
+                2026
+            </button>
+            <button class="shot-filter" data-season="2025">
+                2025
+            </button>
+        </div>
+    </div>
+
+    {% set shots = profile.shot_chart|default([]) %}
+
+    {% if shots %}
+
+        <div class="court-container">
+
+            
+<svg class="court-svg" viewBox="0 0 500 460"
+     xmlns="http://www.w3.org/2000/svg">
+
+    <!-- Court boundary -->
+    <rect x="10" y="0" width="480" height="450"
+          class="court-lines"/>
+
+    <!-- Paint: 16 feet wide -->
+    <rect x="173.2" y="274.8" width="153.6" height="175.2"
+          class="court-lines"/>
+
+    <!-- Free throw circle -->
+    <circle cx="250" cy="274.8" r="57.6"
+            class="court-lines"/>
+
+    <!-- Hoop: basket at (25, 0) -->
+    <circle cx="250" cy="399.6" r="8"
+            class="court-lines"/>
+
+    <!-- Backboard -->
+    <line x1="220" y1="413" x2="280" y2="413"
+          class="court-lines"/>
+
+    <!-- Restricted area -->
+    <path d="M 211.6 399.6 A 38.4 38.4 0 0 0 288.4 399.6"
+          class="court-lines"/>
+
+    <!-- Three-point arc -->
+    <path d="M 38.8 313.6 A 228 228 0 0 1 461.2 313.6"
+      class="court-lines"/>
+
+    <!-- Corner three-point lines -->
+    <line x1="38.8" y1="313.6" x2="38.8" y2="450"
+          class="court-lines"/>
+
+    <line x1="461.2" y1="313.6" x2="461.2" y2="450"
+          class="court-lines"/>
+
+    <!-- Shot locations -->
+    {% for shot in shots %}
+
+        {% if shot.coordinate_x is not none
+              and shot.coordinate_y is not none %}
+
+            <circle
+                cx="{{ 10 + (shot.coordinate_x|float * 9.6) }}"
+                cy="{{ 399.6 - (shot.coordinate_y|float * 9.6) }}"
+                r="5.5"
+                class="shot-dot {% if shot.made %}shot-made{% else %}shot-missed{% endif %}"
+                data-season="{{ shot.season }}"
+            >
+                <title>
+                    {{ "Made" if shot.made else "Missed" }}
+                    | {{ shot.shot_type or "Unknown shot" }}
+                    | {{ shot.shot_distance or "Unknown" }} ft
+                    | Period {{ shot.period or "—" }}
+                </title>
+            </circle>
+
+        {% endif %}
+
+    {% endfor %}
+
+</svg>
+
+
+        </div>
+
+        <div class="shot-legend">
+            <div class="legend-item">
+                <span class="legend-dot" style="background:#20c982;"></span>
+                Made
+            </div>
+
+            <div class="legend-item">
+                <span class="legend-dot" style="background:#ff626c;"></span>
+                Missed
+            </div>
+        </div>
+
+        <div class="shot-summary">
+            Showing <strong id="shot-count">{{ shots|length }}</strong>
+            shots
+        </div>
+
+    {% else %}
+
+        <div class="shot-empty">
+            No shot-chart data available for this player.
+        </div>
+
+    {% endif %}
+
+</div>
+
+
+        <h2>Performance Against {{ profile.opponent_team_name }}</h2>
+
+        {% for season in [2026, 2025] %}
+            <div class="card">
+                <h3>{{ season }} Season</h3>
+
+                {% set games = profile.opponent_games_by_season.get(season, []) %}
+
+                {% if games %}
+                    <div class="table-wrapper">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Date</th>
+                                    <th>Result</th>
+                                    <th>MIN</th>
+                                    <th>PTS</th>
+                                    <th>REB</th>
+                                    <th>AST</th>
+                                    <th>STL</th>
+                                    <th>BLK</th>
+                                    <th>FG</th>
+                                    <th>3PT</th>
+                                    <th>FT</th>
+                                    <th>+/-</th>
+                                </tr>
+                            </thead>
+
+                            <tbody>
+                                {% for game in games %}
+                                    <tr>
+                                        <td>{{ game.date or "—" }}</td>
+
+                                        <td class="{% if game.result == 'W' %}win{% elif game.result == 'L' %}loss{% endif %}">
+                                            {{ game.result }}
+                                            {% if game.player_score is not none and game.opponent_score is not none %}
+                                                ({{ game.player_score }}-{{ game.opponent_score }})
+                                            {% endif %}
+                                        </td>
+
+                                        <td>{{ game.min or "—" }}</td>
+                                        <td>{{ game.pts if game.pts is not none else "—" }}</td>
+                                        <td>{{ game.reb if game.reb is not none else "—" }}</td>
+                                        <td>{{ game.ast if game.ast is not none else "—" }}</td>
+                                        <td>{{ game.stl if game.stl is not none else "—" }}</td>
+                                        <td>{{ game.blk if game.blk is not none else "—" }}</td>
+
+                                        <td>
+                                            {% if game.fgm is not none and game.fga is not none %}
+                                                {{ game.fgm }}/{{ game.fga }}
+                                            {% else %}
+                                                —
+                                            {% endif %}
+                                        </td>
+
+                                        <td>
+                                            {% if game.fg3m is not none and game.fg3a is not none %}
+                                                {{ game.fg3m }}/{{ game.fg3a }}
+                                            {% else %}
+                                                —
+                                            {% endif %}
+                                        </td>
+
+                                        <td>
+                                            {% if game.ftm is not none and game.fta is not none %}
+                                                {{ game.ftm }}/{{ game.fta }}
+                                            {% else %}
+                                                —
+                                            {% endif %}
+                                        </td>
+
+                                        <td>{{ game.plus_minus if game.plus_minus is not none else "—" }}</td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                {% else %}
+                    <div class="empty">
+                        No games found against {{ profile.opponent_team_name }} during the {{ season }} season.
+                    </div>
+                {% endif %}
+            </div>
+        {% endfor %}
+
+    {% endif %}
+
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+
+    const filters = document.querySelectorAll(".shot-filter");
+    const shots = document.querySelectorAll(".shot-dot");
+    const count = document.getElementById("shot-count");
+
+    filters.forEach(button => {
+
+        button.addEventListener("click", function () {
+
+            const selectedSeason = this.dataset.season;
+            let visibleCount = 0;
+
+            filters.forEach(filter => {
+                filter.classList.remove("active");
+            });
+
+            this.classList.add("active");
+
+            shots.forEach(shot => {
+
+                const matches =
+                    selectedSeason === "all" ||
+                    shot.dataset.season === selectedSeason;
+
+                shot.style.display = matches ? "" : "none";
+
+                if (matches) {
+                    visibleCount++;
+                }
+            });
+
+            if (count) {
+                count.textContent = visibleCount;
+            }
+
+        });
+
+    });
+
+});
+</script>
+
+</body>
+</html>
