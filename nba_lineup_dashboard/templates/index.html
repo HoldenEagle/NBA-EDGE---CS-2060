@@ -151,31 +151,30 @@ Seasons {{ dashboard.seasons | join(", ") }}{% endif %}
                     </summary>
 
                     {% if team.injuries %}
-                        {% for injury in team.injuries %}
-                            <div class="injury-item">
-                                <div class="injury-player">
-                                    {{ injury.name }}
-                                    <span class="small">({{ injury.position }})</span>
-                                </div>
-
-                                <div class="injury-status">
-                                    Status: {{ injury.status }}
-                                </div>
-
-                                <div class="small">
-                                    {{ injury.description }}
-                                </div>
-
-                                <div class="small">
-                                    Expected return: {{ injury.return_date }}
-                                </div>
+                    {% for injury in team.injuries %}
+                        <div class="injury-item">
+                            <div class="injury-player">
+                                {{ injury.player.first_name }} {{ injury.player.last_name }}
                             </div>
-                        {% endfor %}
-                    {% else %}
-                        <div class="small">
-                            No injury records returned for this team.
+
+                            <div class="injury-status">
+                                Status: {{ injury.status }}
+                            </div>
+
+                            <div class="small">
+                                {{ injury.description }}
+                            </div>
+
+                            <div class="small">
+                                Expected return: {{ injury.return_date or "Unknown" }}
+                            </div>
                         </div>
-                    {% endif %}
+                    {% endfor %}
+                {% else %}
+                    <div class="small">
+                        No injury records returned for this team.
+                    </div>
+                {% endif %}
                 </details>
 
 

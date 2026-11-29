@@ -236,6 +236,11 @@ def get_team_injuries(game_date, team_ids):
 
         for raw_item in items:
             item = convert_dynamodb_numbers(raw_item)
+            print("DEBUG INJURY:", {
+                "player_id": item.get("player_id"),
+                "player": item.get("player"),
+                "description": item.get("description"),
+            })
             injuries_by_team[str(team_id)].append({
                 "player_id": item.get("player_id"),
                 "player": item.get("player") or {},
