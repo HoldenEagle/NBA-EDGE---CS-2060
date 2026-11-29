@@ -1,0 +1,10 @@
+.env
+.venv
+_pycache__
+progress_checker.txt
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example

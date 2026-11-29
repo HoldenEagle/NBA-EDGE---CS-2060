@@ -1,3 +1,6 @@
+import logging
+import uuid
+
 import os
 import time
 from collections import defaultdict
@@ -10,15 +13,26 @@ import requests
 from dotenv import load_dotenv
 from flask import Flask, render_template, request
 
+import boto3
+from boto3.dynamodb.conditions import Key
+from decimal import Decimal
+
 load_dotenv()
 
-GAMES_URL = "https://api.balldontlie.io/v1/games"
-TEAMS_URL = "https://api.balldontlie.io/v1/teams"
-PLAYERS_URL = "https://api.balldontlie.io/nba/v1/players"
-LINEUPS_URL = "https://api.balldontlie.io/nba/v1/lineups"
-PROJECTED_URL = "https://api.balldontlie.io/nba/v1/projected_lineups"
-LINEUP_STATS_URL = "https://api.balldontlie.io/nba/v1/lineup_stats"
-INJURIES_URL = "https://api.balldontlie.io/v1/player_injuries"
+AWS_REGION = os.getenv("AWS_REGION", "us-east-1")
+
+dynamodb = boto3.resource(
+    "dynamodb",
+    region_name=AWS_REGION
+)
+
+games_table = dynamodb.Table("nba-edge-games")
+lineups_table = dynamodb.Table("nba-edge-lineups")
+injuries_table = dynamodb.Table("nba-edge-injuries")
+reference_table = dynamodb.Table("nba-edge-reference")
+player_stats_table = dynamodb.Table("nba-edge-player-stats")
+shot_charts_table = dynamodb.Table("nba-edge-shot-charts")
+
 PLAYER_STATS_URL = "https://api.balldontlie.io/v1/stats"
 SEASON_AVERAGES_URL = "https://api.balldontlie.io/v1/season_averages/general"
 SHOT_CHARTS_URL = "https://api.balldontlie.io/nba/v1/shot_charts"
@@ -31,7 +45,73 @@ CACHE_SECONDS = int(os.getenv("LINEUP_CACHE_SECONDS", "1800"))
 LOCAL_TZ = ZoneInfo("America/New_York")
 
 app = Flask(__name__)
+
+# ---------------------------------------------------------
+# CloudWatch application logging
+# ---------------------------------------------------------
+
+class CloudWatchLogHandler(logging.Handler):
+    def __init__(self):
+        super().__init__()
+
+        self.client = boto3.client("logs", region_name=AWS_REGION)
+        self.log_group = "/nba-edge/application"
+
+        self.log_stream = (
+            f"app-{datetime.now(LOCAL_TZ).strftime('%Y%m%d-%H%M%S')}"
+            f"-{uuid.uuid4().hex[:8]}"
+        )
+
+        self.client.create_log_stream(
+            logGroupName=self.log_group,
+            logStreamName=self.log_stream,
+        )
+
+    def emit(self, record):
+        try:
+            self.client.put_log_events(
+                logGroupName=self.log_group,
+                logStreamName=self.log_stream,
+                logEvents=[{
+                    "timestamp": int(record.created * 1000),
+                    "message": self.format(record),
+                }],
+            )
+        except Exception:
+            self.handleError(record)
+
+
+# Set up CloudWatch without preventing the dashboard from starting.
+try:
+    cloudwatch_handler = CloudWatchLogHandler()
+    cloudwatch_handler.setLevel(logging.INFO)
+    cloudwatch_handler.setFormatter(
+        logging.Formatter(
+            "%(asctime)s %(levelname)s %(name)s - %(message)s"
+        )
+    )
+
+    app.logger.addHandler(cloudwatch_handler)
+    app.logger.setLevel(logging.INFO)
+
+    app.logger.info("NBA-EDGE application started")
+
+except Exception as exc:
+    print(f"CloudWatch logging unavailable: {exc}")
+
+
 session = requests.Session()
+
+@app.after_request
+def log_dashboard_request(response):
+    app.logger.info(
+        "HTTP %s %s -> %s",
+        request.method,
+        request.path,
+        response.status_code,
+    )
+    return response
+
 _stats_cache = {"created": 0, "seasons": None, "data": None}
 _reference_cache = {"created": 0, "players": {}, "teams": {}}
 
@@ -62,62 +142,110 @@ def get_all_pages(url, params):
     return all_rows
 
 
+def convert_dynamodb_numbers(value):
+    if isinstance(value, Decimal):
+        return int(value) if value % 1 == 0 else float(value)
+
+    if isinstance(value, dict):
+        return {
+            key: convert_dynamodb_numbers(item)
+            for key, item in value.items()
+        }
+
+    if isinstance(value, list):
+        return [convert_dynamodb_numbers(item) for item in value]
+
+    return value
+
 def get_games(game_date):
-    rows = get_all_pages(GAMES_URL, {"dates[]": game_date, "per_page": 100})
-    return [{
-        "game_id": game["id"],
-        "date": game.get("date", game_date),
-        "status": game.get("status", "Status unavailable"),
-        "home_team": game["home_team"]["full_name"],
-        "away_team": game["visitor_team"]["full_name"],
-        "home_team_id": game["home_team"]["id"],
-        "away_team_id": game["visitor_team"]["id"],
-    } for game in rows]
+    """Retrieve one day's games and attached lineups from DynamoDB."""
+    print(f"\nFetching games from DynamoDB for {game_date}...")
 
+    pk = f"DATE#{game_date}"
+    response = games_table.query(
+        KeyConditionExpression=Key("pk").eq(pk)
+    )
+    items = response.get("Items", [])
 
-def get_actual_lineups(game_id):
-    return get_all_pages(LINEUPS_URL, {"game_ids": game_id, "per_page": 100})
-
-
-def get_projected_lineups(game_id):
-    return get_all_pages(PROJECTED_URL, {"game_ids[]": game_id, "per_page": 100})
-
-
-def get_team_injuries(team_ids):
-    """Retrieve current injury reports for the specified teams."""
-    rows = []
-
-    for team_id in team_ids:
-        team_rows = get_all_pages(
-            INJURIES_URL,
-            {
-                "team_ids[]": team_id,
-                "per_page": 100
-            }
+    while response.get("LastEvaluatedKey"):
+        response = games_table.query(
+            KeyConditionExpression=Key("pk").eq(pk),
+            ExclusiveStartKey=response["LastEvaluatedKey"],
         )
-        rows.extend(team_rows)
+        items.extend(response.get("Items", []))
 
-    injuries_by_team = defaultdict(list)
+    games = []
+    for raw_item in items:
+        item = convert_dynamodb_numbers(raw_item)
 
-    for row in rows:
-        player = row.get("player") or {}
-        team_id = player.get("team_id")
+        home_team = item.get("home_team") or {}
+        visitor_team = item.get("visitor_team") or {}
 
-        if not team_id:
-            continue
+        # The loader stores team display names as strings. These fallbacks also
+        # support nested team objects if the stored record has that shape.
+        home_team_name = (
+            home_team.get("full_name") or home_team.get("name", "")
+            if isinstance(home_team, dict) else home_team
+        )
+        away_team_name = (
+            visitor_team.get("full_name") or visitor_team.get("name", "")
+            if isinstance(visitor_team, dict) else visitor_team
+        )
 
-        injuries_by_team[team_id].append({
-            "name": (
-                f'{player.get("first_name", "")} '
-                f'{player.get("last_name", "")}'
-            ).strip(),
-            "position": player.get("position") or "—",
-            "status": row.get("status") or "Unknown",
-            "description": row.get("description") or "No description available.",
-            "return_date": row.get("return_date") or "Not specified",
+        home_team_id = item.get("home_team_id")
+        if home_team_id is None and isinstance(home_team, dict):
+            home_team_id = home_team.get("id")
+
+        away_team_id = item.get("visitor_team_id", item.get("away_team_id"))
+        if away_team_id is None and isinstance(visitor_team, dict):
+            away_team_id = visitor_team.get("id")
+
+        games.append({
+            "game_id": item.get("game_id"),
+            "date": item.get("date", game_date),
+            "status": item.get("status", ""),
+            "home_team": home_team_name,
+            "away_team": away_team_name,
+            "home_team_id": home_team_id,
+            "away_team_id": away_team_id,
+            "actual_lineups": item.get("actual_lineups") or [],
+            "projected_lineups": item.get("projected_lineups") or [],
         })
 
+    print(f"Retrieved {len(games)} games from DynamoDB.")
+    return games
+
+
+def get_team_injuries(game_date, team_ids):
+    """Retrieve injury records for each team from the selected game date."""
+    injuries_by_team = defaultdict(list)
+
+    for team_id in team_ids:
+        pk = f"DATE#{game_date}#TEAM#{team_id}"
+        response = injuries_table.query(
+            KeyConditionExpression=Key("pk").eq(pk)
+        )
+        items = response.get("Items", [])
+
+        while response.get("LastEvaluatedKey"):
+            response = injuries_table.query(
+                KeyConditionExpression=Key("pk").eq(pk),
+                ExclusiveStartKey=response["LastEvaluatedKey"],
+            )
+            items.extend(response.get("Items", []))
+
+        for raw_item in items:
+            item = convert_dynamodb_numbers(raw_item)
+            injuries_by_team[str(team_id)].append({
+                "player_id": item.get("player_id"),
+                "player": item.get("player") or {},
+                "status": item.get("status", ""),
+                "description": item.get("description", ""),
+                "return_date": item.get("return_date"),
+            })
+
     return injuries_by_team
+
 
 def normalize_team_lineups(actual_rows, projected_rows):
     """Prefer actual starters; fill a missing team with its projected five."""
@@ -167,6 +295,7 @@ def normalize_team_lineups(actual_rows, projected_rows):
 
 
 def get_season_lineup_stats(seasons):
+    """Load historical lineup records from the combined season partition."""
     now = time.time()
     seasons = tuple(seasons)
 
@@ -175,40 +304,78 @@ def get_season_lineup_stats(seasons):
             and now - _stats_cache["created"] < CACHE_SECONDS):
         return _stats_cache["data"]
 
-    rows = get_all_pages(
-        LINEUP_STATS_URL,
-        {"seasons[]": list(seasons), "per_page": 100}
+    # The ingestion job stores both seasons together in this partition.
+    partition = "SEASON#2025-2026"
+    response = lineups_table.query(
+        KeyConditionExpression=Key("pk").eq(partition)
     )
+    rows = response.get("Items", [])
+
+    while response.get("LastEvaluatedKey"):
+        response = lineups_table.query(
+            KeyConditionExpression=Key("pk").eq(partition),
+            ExclusiveStartKey=response["LastEvaluatedKey"],
+        )
+        rows.extend(response.get("Items", []))
+
+    rows = [convert_dynamodb_numbers(row) for row in rows]
 
     _stats_cache.update(
         created=now,
         seasons=seasons,
-        data=rows
+        data=rows,
     )
 
+    print(f"Retrieved {len(rows)} historical lineup records from DynamoDB.")
     return rows
 
 
 def get_reference_data(player_ids):
-    """Bulk-resolve historical player IDs and team IDs to display names."""
+    """Bulk-load player and team display names from the DynamoDB reference table."""
     now = time.time()
-    if now - _reference_cache["created"] > CACHE_SECONDS:
-        _reference_cache.update(created=now, players={}, teams={})
 
-    missing = set(player_ids) - set(_reference_cache["players"])
-    if missing:
-        # BDL's players endpoint accepts an array of player_ids[] filters.
-        for start in range(0, len(missing), 100):
-            chunk = sorted(missing)[start:start + 100]
-            params = {"player_ids[]": chunk, "per_page": 100}
-            for player in get_all_pages(PLAYERS_URL, params):
-                _reference_cache["players"][player["id"]] = (
+    if now - _reference_cache["created"] >= CACHE_SECONDS:
+        _reference_cache.update(
+            created=now,
+            players={},
+            teams={},
+        )
+
+    def query_reference_partition(partition):
+        response = reference_table.query(
+            KeyConditionExpression=Key("pk").eq(partition)
+        )
+        records = response.get("Items", [])
+
+        while response.get("LastEvaluatedKey"):
+            response = reference_table.query(
+                KeyConditionExpression=Key("pk").eq(partition),
+                ExclusiveStartKey=response["LastEvaluatedKey"],
+            )
+            records.extend(response.get("Items", []))
+
+        return [convert_dynamodb_numbers(record) for record in records]
+
+    # Load each reference partition once per cache period. The table currently
+    # contains a few thousand player records, so a paginated partition query
+    # avoids issuing one DynamoDB request per player.
+    if not _reference_cache["players"] and player_ids:
+        for player in query_reference_partition("PLAYER"):
+            player_id = player.get("id")
+            if player_id is not None:
+                _reference_cache["players"][int(player_id)] = (
                     f'{player.get("first_name", "")} {player.get("last_name", "")}'.strip()
                 )
 
     if not _reference_cache["teams"]:
-        for team in get_all_pages(TEAMS_URL, {"per_page": 100}):
-            _reference_cache["teams"][team["id"]] = team.get("full_name", team.get("name", f'Team {team["id"]}'))
+        for team in query_reference_partition("TEAM"):
+            team_id = team.get("id")
+            if team_id is not None:
+                _reference_cache["teams"][int(team_id)] = (
+                    team.get("full_name")
+                    or team.get("name")
+                    or f"Team {team_id}"
+                )
 
     return _reference_cache["players"], _reference_cache["teams"]
 
@@ -719,53 +886,75 @@ def build_player_profile_data(player_id, opponent_team_id):
 def build_dashboard_data(game_date):
     games = get_games(game_date)
     if not games:
-        return {"date": game_date, "games": [], "message": "No NBA games found for this date."}
+        return {
+            "date": game_date,
+            "games": [],
+            "message": "No NBA games found for this date.",
+        }
 
     all_rows = get_season_lineup_stats(SEASONS)
     profiles = build_lineup_profiles(all_rows)
 
     all_player_ids = {
-        player_id for row in all_rows for player_id in (row.get("player_ids") or [])
+        int(player_id)
+        for row in all_rows
+        for player_id in (row.get("player_ids") or [])
     }
     player_names, team_names = get_reference_data(all_player_ids)
-    
-    
 
     dashboard_games = []
+
     for game in games:
-        injuries_by_team = get_team_injuries([
-                game["home_team_id"],
-                game["away_team_id"]
-        ])
-        actual = get_actual_lineups(game["game_id"])
-        actual_starter_team_ids = {
-            (row.get("team") or {}).get("id")
-            for row in actual if row.get("starter")
-        }
-        projected = []
-        if (game["home_team_id"] not in actual_starter_team_ids
-                or game["away_team_id"] not in actual_starter_team_ids):
-            projected = get_projected_lineups(game["game_id"])
+        home_team_id = game["home_team_id"]
+        away_team_id = game["away_team_id"]
+
+        injuries_by_team = get_team_injuries(
+            game_date,
+            [home_team_id, away_team_id],
+        )
+
+        # Actual and projected lineups were attached to each game item by the
+        # S3-to-DynamoDB loader, so no separate API calls are needed here.
+        actual = game.get("actual_lineups") or []
+        projected = game.get("projected_lineups") or []
 
         lineups = normalize_team_lineups(actual, projected)
-        home_lineup = lineups.get(game["home_team_id"])
-        away_lineup = lineups.get(game["away_team_id"])
+        home_lineup = lineups.get(home_team_id)
+        away_lineup = lineups.get(away_team_id)
 
-        view = {**game, "home": None, "away": None,
-                "lineups_available": bool(home_lineup and away_lineup)}
+        view = {
+            **game,
+            "home": None,
+            "away": None,
+            "lineups_available": bool(home_lineup and away_lineup),
+        }
+
         if view["lineups_available"]:
             view["home"] = analyze_team(
-                game["home_team_id"], game["home_team"], home_lineup,
-                game["away_team_id"], away_lineup, profiles, all_rows,
-                player_names, team_names,
-                injuries_by_team.get(game["home_team_id"], [])
+                home_team_id,
+                game["home_team"],
+                home_lineup,
+                away_team_id,
+                away_lineup,
+                profiles,
+                all_rows,
+                player_names,
+                team_names,
+                injuries_by_team.get(str(home_team_id), []),
             )
             view["away"] = analyze_team(
-                game["away_team_id"], game["away_team"], away_lineup,
-                game["home_team_id"], home_lineup, profiles, all_rows,
-                player_names, team_names,
-                injuries_by_team.get(game["away_team_id"], [])
+                away_team_id,
+                game["away_team"],
+                away_lineup,
+                home_team_id,
+                home_lineup,
+                profiles,
+                all_rows,
+                player_names,
+                team_names,
+                injuries_by_team.get(str(away_team_id), []),
             )
+
         dashboard_games.append(view)
 
     return {
@@ -812,15 +1001,18 @@ def player_profile(player_id, opponent_team_id):
 def index():
     default_date = datetime.now(LOCAL_TZ).date().isoformat()
     game_date = request.args.get("date", default_date)
+
     try:
         dashboard = build_dashboard_data(game_date)
         return render_template("index.html", dashboard=dashboard, error=None)
-    except requests.HTTPError as exc:
-        detail = exc.response.text[:500] if exc.response is not None else str(exc)
-        return render_template("index.html", dashboard=None,
-                               error=f"Ball Don't Lie API error: {detail}"), 502
-    except (requests.RequestException, RuntimeError, ValueError, KeyError) as exc:
-        return render_template("index.html", dashboard=None, error=str(exc)), 500
+
+    except Exception as exc:
+        app.logger.exception("Dashboard data retrieval failed")
+        return render_template(
+            "index.html",
+            dashboard=None,
+            error=f"Dashboard data error: {exc}",
+        ), 500
 
 
 if __name__ == "__main__":
