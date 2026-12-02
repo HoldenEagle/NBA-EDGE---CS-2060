@@ -1,0 +1,18 @@
+{
+  "cluster": "nba-edge-cluster",
+  "taskDefinition": "nba-edge-ingestion:2",
+  "launchType": "FARGATE",
+  "count": 1,
+  "networkConfiguration": {
+    "awsvpcConfiguration": {
+      "subnets": [
+        "subnet-0b805a1bd4eb4c38c",
+        "subnet-02115eddd7ced0067"
+      ],
+      "securityGroups": [
+        "sg-023e1abe3fa3f9fb8"
+      ],
+      "assignPublicIp": "ENABLED"
+    }
+  }
+}

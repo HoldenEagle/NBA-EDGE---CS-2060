@@ -1,0 +1,41 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket"
+      ],
+      "Resource": "arn:aws:s3:::nba-edge-raw-data-hre22-2026"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject"
+      ],
+      "Resource": "arn:aws:s3:::nba-edge-raw-data-hre22-2026/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:BatchWriteItem",
+        "dynamodb:UpdateItem"
+      ],
+      "Resource": [
+        "arn:aws:dynamodb:us-east-1:624871520166:table/nba-edge-games",
+        "arn:aws:dynamodb:us-east-1:624871520166:table/nba-edge-lineups",
+        "arn:aws:dynamodb:us-east-1:624871520166:table/nba-edge-injuries",
+        "arn:aws:dynamodb:us-east-1:624871520166:table/nba-edge-reference"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Resource": "arn:aws:logs:us-east-1:624871520166:log-group:/nba-edge/ingestion:log-stream:*"
+    }
+  ]
+}

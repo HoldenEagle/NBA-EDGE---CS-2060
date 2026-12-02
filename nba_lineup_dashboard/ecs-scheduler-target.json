@@ -1,0 +1,22 @@
+{
+  "Arn": "arn:aws:ecs:us-east-1:624871520166:cluster/nba-edge-cluster",
+  "RoleArn": "arn:aws:iam::624871520166:role/nba-edge-scheduler-role",
+  "EcsParameters": {
+    "TaskDefinitionArn": "arn:aws:ecs:us-east-1:624871520166:task-definition/nba-edge-ingestion:2",
+    "LaunchType": "FARGATE",
+    "PlatformVersion": "LATEST",
+    "TaskCount": 1,
+    "NetworkConfiguration": {
+      "awsvpcConfiguration": {
+        "Subnets": [
+          "subnet-0b805a1bd4eb4c38c",
+          "subnet-02115eddd7ced0067"
+        ],
+        "SecurityGroups": [
+          "sg-023e1abe3fa3f9fb8"
+        ],
+        "AssignPublicIp": "ENABLED"
+      }
+    }
+  }
+}
