@@ -1,0 +1,6 @@
+[
+  {
+    "ReadWriteType": "All",
+    "IncludeManagementEvents": true
+  }
+]

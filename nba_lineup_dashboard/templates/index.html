@@ -35,9 +35,6 @@
     th,td { padding:6px 4px; border-bottom:1px solid var(--line); text-align:right; }
     th:first-child,td:first-child { text-align:left; }
     th { color:var(--muted); font-weight:600; }
-    .closest { background:#202d45; border:1px solid #344967; border-radius:10px; padding:12px; margin-top:10px; }
-    .closest-title { font-weight:700; margin-bottom:4px; }
-    .closest-players { color:#d5e1f5; font-size:12px; }
     .empty { padding:28px; text-align:center; color:var(--muted); }
     .error { background:#421f2a; border:1px solid #8d4052; border-radius:12px; padding:16px; white-space:pre-wrap; }
     .note { font-size:12px; margin-top:24px; }
@@ -91,9 +88,53 @@
     font-size: 0.9rem;
     font-weight: 600;
 }
+
+    /* Full-page loading indicator */
+    #loading-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: rgba(7, 12, 25, 0.88);
+      text-align: center;
+    }
+    #loading-overlay.hidden { display: none; }
+    .loading-card {
+      max-width: 440px;
+      padding: 30px 34px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      box-shadow: 0 18px 55px rgba(0, 0, 0, 0.4);
+    }
+    .loading-spinner {
+      width: 48px;
+      height: 48px;
+      margin: 0 auto 18px;
+      border: 4px solid #354966;
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: nba-spin 0.85s linear infinite;
+    }
+    .loading-title { margin: 0 0 7px; font-size: 17px; font-weight: 700; }
+    .loading-message { margin: 0; color: var(--muted); font-size: 13px; }
+    @keyframes nba-spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) {
+      .loading-spinner { animation-duration: 2.5s; }
+    }
   </style>
 </head>
 <body>
+<div id="loading-overlay" role="status" aria-live="polite" aria-label="Loading NBA data">
+  <div class="loading-card">
+    <div class="loading-spinner" aria-hidden="true"></div>
+    <p class="loading-title">Retrieving Large Amounts of Lineup Data</p>
+    <p class="loading-message">This may take a few minutes. Please wait...</p>
+  </div>
+</div>
 {% macro stat_table(stats) -%}
 <table><thead><tr><th>Metric</th><th>Average</th></tr></thead><tbody>
 {% for label, value in stats.items() %}
@@ -106,7 +147,7 @@
   <div class="muted">Today's games, starting lineups, season lineup performance and opponent comparisons.</div>
 </header>
 <main>
-  <form method="get">
+  <form method="get" action="{{ url_for('analyze') }}">
     <label>Game date
       <input type="date" name="date" value="{{ dashboard.date if dashboard else request.args.get('date', '') }}">
     </label>
@@ -193,57 +234,40 @@ Seasons {{ dashboard.seasons | join(", ") }}{% endif %}
                 <div class="section">
                   <h4>Similar opponent lineup scouting report</h4>
                   <div class="small">
-                    Top {{ team.similar_profiles_checked }} closest profiles checked ·
-                    Showing {{ team.similar_lineup_count }} qualifying opponent team(s),
-                    up to 5 maximum · {{ team.similar_games }} distinct head-to-head sample game(s).
+                    {{ team.similar_lineup_count }} similar historical lineup(s) included ·
+                    {{ team.similar_games }} distinct game(s) represented ·
+                    {{ "%.1f"|format(team.similar_total_minutes) }} total lineup minutes.
                   </div>
                   <div class="small">
-                    Each lineup's averages below use only games in which that exact five-man
-                    lineup appeared against {{ team.team_name }}. Lineups are ranked by
-                    similarity to the opponent's current starting five using offensive rating,
-                    defensive rating, pace, and PIE.
+                    This sample includes up to 50 of the most statistically similar historical
+                    opposing five-man lineups recorded in games where this exact opponent
+                    starting five also appeared. Eligible lineups must have at least three
+                    recorded appearances and available statistics for offensive rating,
+                    defensive rating, pace, and PIE. They are ranked by how closely those
+                    four metrics match the opponent's current starting five.
+                    The available historical feed identifies lineups by game, not by exact
+                    on-court stint, so it cannot confirm that the two five-man units were
+                    on the floor at the same moment.
                   </div>
 
-                  {% if team.similar_lineup_appearances %}
-
-                  {% for similar_lineup in team.similar_lineup_appearances %}
-                    <div class="closest">
-                      <div class="closest-title">
-                        #{{ similar_lineup.similarity_rank }} · {{ similar_lineup.team_name }}
-                      </div>
-
-                      <div class="closest-players">
-                        {{ similar_lineup.player_names | join(" · ") }}
-                      </div>
-
+                  {% if team.similar_lineup_count > 0 %}
+                    <div class="section">
+                      <h4>Combined possession-weighted statistics</h4>
                       <div class="small">
-                        Played together in {{ similar_lineup.games_played }} games across both seasons ·
-                        Appeared against {{ team.team_name }} in {{ similar_lineup.games_in_sample }}
-                        game(s) · {{ "%.1f"|format(similar_lineup.total_minutes_against_team) }}
-                        minutes against {{ team.team_name }}
+                        These values summarize the selected historical opposing lineups in
+                        games where this exact five-man opponent lineup appeared.
+                        Offensive, defensive, net rating, pace, and PIE are weighted by
+                        possessions, so lineups with more possessions have proportionally
+                        more influence. Possessions are summed across the sample.
                       </div>
+                      {{ stat_table(team.similar_lineup_averages) }}
                     </div>
-                  {% endfor %}
-
-                  <div class="section">
-                    <h4>Combined possession-weighted statistics</h4>
-
+                  {% else %}
                     <div class="small">
-                      Combined sample: {{ team.similar_lineup_count }} similar lineups ·
-                      {{ team.similar_games }} distinct games ·
-                      {{ "%.1f"|format(team.similar_total_possessions) }} possessions ·
-                      {{ "%.1f"|format(team.similar_total_minutes) }} total minutes.
+                      No historical opposing lineups met the eligibility requirements in
+                      games where this exact five-man opponent lineup appeared.
                     </div>
-
-                    {{ stat_table(team.similar_lineup_averages) }}
-                  </div>
-
-                {% else %}
-                  <div class="small">
-                    None of the 15 closest eligible lineup profiles appeared in a recorded
-                    game against this team across the selected seasons.
-                  </div>
-                {% endif %}
+                  {% endif %}
                 </div>
 
                 {% if team.show_h2h_fallback %}
@@ -263,12 +287,44 @@ Seasons {{ dashboard.seasons | join(", ") }}{% endif %}
   Minutes for a five-player lineup means how long those five players shared
   the floor, not each player's individual minutes. PIE (Player Impact Estimate)
   is the API-reported lineup impact measure. Historical lineup statistics
-  combine the 2025 and 2026 seasons. Similar-lineup tables show each selected
-  five-player unit's average statistics only in games where that exact unit
-  appeared against the displayed team. The minutes caption represents the
-  total time that lineup shared the floor in those matchups.
+  combine the 2025 and 2026 seasons. Similar-lineup statistics use up to 50
+  qualifying historical opposing five-player units recorded in games where
+  the exact displayed opponent lineup appeared. The feed does not identify
+  exact overlapping on-court stints. Sample minutes are summed across lineup
+  segments; rate statistics are weighted by possessions.
 </p>
   {% endif %}
 </main>
+
+<script>
+  (() => {
+    const overlay = document.getElementById("loading-overlay");
+    if (!overlay) return;
+
+    const showLoading = () => overlay.classList.remove("hidden");
+    const hideLoading = () => overlay.classList.add("hidden");
+
+    // Hide the initial-page indicator once the browser has finished loading.
+    window.addEventListener("load", hideLoading);
+
+    // Show it before submitting a new game-date request.
+    document.querySelectorAll("form").forEach((form) => {
+      form.addEventListener("submit", showLoading);
+    });
+
+    // Show it immediately when a player profile is selected.
+    document.querySelectorAll("a.player").forEach((link) => {
+      link.addEventListener("click", (event) => {
+        if (event.button === 0 && !event.ctrlKey && !event.metaKey &&
+            !event.shiftKey && !event.altKey) {
+          showLoading();
+        }
+      });
+    });
+
+    // Restore the page cleanly when the user navigates back to it.
+    window.addEventListener("pageshow", hideLoading);
+  })();
+</script>
 </body>
 </html>

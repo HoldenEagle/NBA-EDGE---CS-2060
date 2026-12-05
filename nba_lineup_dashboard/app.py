@@ -558,66 +558,51 @@ def analyze_team(team_id, team_name, lineup, opponent_team_id, opponent_lineup,
     # not a useful head-to-head matchup duration. Remove it from this fallback.
     h2h_averages.pop("Minutes", None)
 
-    # First find the 10 closest statistical lineup profiles league-wide.
+    # The target is the opponent's exact five-man lineup. Only compare it
+    # with historical five-man lineups from the other side that were recorded
+    # in games where this exact target lineup also appeared.
+    target_lineup_game_ids = {
+        row.get("game_id")
+        for row in (opponent_profile["games"] if opponent_profile else [])
+        if row.get("game_id") is not None
+    }
+
+    historical_matchup_profiles = [
+        profile for profile in profiles
+        if profile["team_id"] != opponent_team_id
+        and any(
+            row.get("game_id") in target_lineup_game_ids
+            for row in profile["games"]
+        )
+    ]
+
+    # Keep up to 50 of the closest eligible opposing lineups. Profiles must
+    # still have at least three total appearances and all four comparison stats.
     similar = (
-    find_similar_lineups(opponent_profile, profiles, top_n=15, min_games=3,
-                         exclude_team_id=team_id)
-    if opponent_profile else []
+        find_similar_lineups(
+            opponent_profile,
+            historical_matchup_profiles,
+            top_n=50,
+            min_games=3,
+            exclude_team_id=opponent_team_id,
+        )
+        if opponent_profile else []
     )
 
-    # Keep only profiles that actually appeared in a game against this team.
-    # Then retain the closest qualifying lineup from each team, up to 5 teams.
-    team_game_ids = {
-        row["game_id"] for row in all_rows if row.get("team_id") == team_id
-    }
-    qualifying_similar_lineups = []
-    seen_opponent_teams = set()
     similar_game_ids = set()
     similar_lineup_rows = []
 
-    for similarity_rank, (distance, profile) in enumerate(similar, start=1):
+    for distance, profile in similar:
         matching_rows = [
             row for row in profile["games"]
-            if row.get("game_id") in team_game_ids
+            if row.get("game_id") in target_lineup_game_ids
         ]
-        if not matching_rows or profile["team_id"] in seen_opponent_teams:
-            continue
-
-        seen_opponent_teams.add(profile["team_id"])
-        matching_game_ids = sorted({row["game_id"] for row in matching_rows})
-        similar_game_ids.update(matching_game_ids)
         similar_lineup_rows.extend(matching_rows)
-
-        # Average all statistical values except minutes.
-        lineup_averages = average_stats(matching_rows)
-        lineup_averages.pop("Minutes", None)
-
-        # Total minutes this exact lineup played against our team.
-        total_minutes_against_team = round(
-            sum(row.get("stats", {}).get("min") or 0 for row in matching_rows),
-            2
+        similar_game_ids.update(
+            row["game_id"] for row in matching_rows
+            if row.get("game_id") is not None
         )
 
-        qualifying_similar_lineups.append({
-            "similarity_rank": similarity_rank,
-            "team_name": team_names.get(
-                profile["team_id"], f'Team {profile["team_id"]}'
-            ),
-            "player_names": [
-                player_names.get(pid, f"Player {pid}")
-                for pid in profile["player_ids"]
-            ],
-            "games_played": profile["games_played"],
-            "games_in_sample": len(matching_game_ids),
-            "total_minutes_against_team": round(
-                sum(row.get("stats", {}).get("min") or 0 for row in matching_rows),
-                2
-            ),
-            "distance": round(distance, 3),
-        })
-
-        if len(qualifying_similar_lineups) == 5:
-            break
     similar_averages = possession_weighted_stats(similar_lineup_rows)
     similar_total_possessions = similar_averages["Possessions"]
     similar_total_minutes = round(
@@ -641,9 +626,8 @@ def analyze_team(team_id, team_name, lineup, opponent_team_id, opponent_lineup,
         "h2h_averages": h2h_averages,
         "show_h2h_fallback": exact_game_count == 0 and h2h_game_count > 0,
         "similar_games": similar_game_count,
-        "similar_lineup_count": len(qualifying_similar_lineups),
-        "similar_profiles_checked": len(similar),
-        "similar_lineup_appearances": qualifying_similar_lineups,
+        "similar_lineup_count": len(similar),
+        "similar_profiles_checked": len(historical_matchup_profiles),
         "similar_lineup_averages": similar_averages,
         "similar_total_possessions": similar_total_possessions,
         "similar_total_minutes": similar_total_minutes,
@@ -1004,6 +988,14 @@ def player_profile(player_id, opponent_team_id):
 
 @app.route("/")
 def index():
+    """Show a lightweight landing page before retrieving lineup data."""
+    default_date = datetime.now(LOCAL_TZ).date().isoformat()
+    return render_template("landing.html", default_date=default_date)
+
+
+@app.route("/analyze")
+def analyze():
+    """Retrieve and display the requested NBA lineup matchup data."""
     default_date = datetime.now(LOCAL_TZ).date().isoformat()
     game_date = request.args.get("date", default_date)
 
