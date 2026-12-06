@@ -1,0 +1,14 @@
+Rockets - Correct
+Bucks
+Cavs
+Wizards
+Clippers
+Lakers
+Nuggets
+
+
+things to do
+fix UI
+Check weights - we probably want team baseline down, and starting five up the most , similar lineups up more, 
+general head to head the same or less, and exact starting five up more
+fix players tab

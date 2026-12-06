@@ -1,0 +1,580 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NBA-EDGE | Game Simulation</title>
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <style>
+        :root {
+            --bg: #0b1120;
+            --panel: #141e30;
+            --panel-light: #1b2940;
+            --border: #293950;
+            --text: #edf3fc;
+            --muted: #91a1b8;
+            --blue: #4d91f7;
+            --green: #35c98a;
+            --red: #f16f79;
+            --purple: #a78bfa;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            background: var(--bg);
+            color: var(--text);
+            font-family: Arial, sans-serif;
+        }
+
+        .container {
+            max-width: 1250px;
+            margin: auto;
+            padding: 30px 22px 60px;
+        }
+
+        a {
+            color: var(--blue);
+            text-decoration: none;
+        }
+
+        .back-link {
+            display: inline-block;
+            margin-bottom: 25px;
+            font-size: 14px;
+        }
+
+        .header {
+            margin-bottom: 28px;
+        }
+
+        .eyebrow {
+            color: var(--blue);
+            font-size: 12px;
+            font-weight: bold;
+            letter-spacing: 1.5px;
+            text-transform: uppercase;
+        }
+
+        h1 {
+            font-size: 32px;
+            margin: 9px 0;
+        }
+
+        .subtitle {
+            color: var(--muted);
+            font-size: 14px;
+        }
+
+        .panel {
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 13px;
+            padding: 22px;
+            margin-bottom: 20px;
+        }
+
+        .matchup {
+            display: grid;
+            grid-template-columns: 1fr auto 1fr;
+            align-items: center;
+            gap: 20px;
+            text-align: center;
+        }
+
+        .team-name {
+            color: var(--muted);
+            font-size: 14px;
+            margin-bottom: 10px;
+        }
+
+        .score {
+            font-size: 42px;
+            font-weight: 800;
+        }
+
+        .home-score {
+            color: var(--green);
+        }
+
+        .away-score {
+            color: var(--blue);
+        }
+
+        .versus {
+            color: var(--muted);
+            font-weight: bold;
+        }
+
+        .section-title {
+            font-size: 17px;
+            margin: 0 0 18px;
+        }
+
+        .probability-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 16px;
+            margin-bottom: 20px;
+        }
+
+        .probability-card {
+            background: var(--panel-light);
+            border-radius: 11px;
+            padding: 20px;
+        }
+
+        .probability-label {
+            color: var(--muted);
+            font-size: 12px;
+            text-transform: uppercase;
+            font-weight: bold;
+        }
+
+        .probability-value {
+            font-size: 36px;
+            font-weight: 800;
+            margin: 10px 0;
+        }
+
+        .green {
+            color: var(--green);
+        }
+
+        .blue {
+            color: var(--blue);
+        }
+
+        .probability-bar {
+            height: 9px;
+            border-radius: 20px;
+            background: #26354b;
+            overflow: hidden;
+            display: flex;
+        }
+
+        .home-bar {
+            background: var(--green);
+        }
+
+        .away-bar {
+            background: var(--blue);
+        }
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 12px;
+            margin-bottom: 20px;
+        }
+
+        .stat-card {
+            background: var(--panel-light);
+            padding: 17px;
+            border-radius: 10px;
+        }
+
+        .stat-label {
+            font-size: 11px;
+            color: var(--muted);
+            text-transform: uppercase;
+        }
+
+        .stat-value {
+            font-size: 24px;
+            font-weight: bold;
+            margin-top: 9px;
+        }
+
+        .chart-container {
+            position: relative;
+            height: 300px;
+        }
+
+        .chart-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+        }
+
+        .evidence-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 13px;
+        }
+
+        .evidence-table th,
+        .evidence-table td {
+            padding: 13px 9px;
+            border-bottom: 1px solid var(--border);
+            text-align: left;
+        }
+
+        .evidence-table th {
+            color: var(--muted);
+            font-size: 11px;
+            text-transform: uppercase;
+        }
+
+        .evidence-table tr:last-child td {
+            border-bottom: none;
+        }
+
+        .notice {
+            color: var(--muted);
+            font-size: 12px;
+            line-height: 1.6;
+            margin-top: 16px;
+        }
+
+        .error {
+            background: #401f2a;
+            border: 1px solid #713440;
+            color: #ffb9c0;
+            padding: 18px;
+            border-radius: 10px;
+        }
+
+        @media (max-width: 800px) {
+            .chart-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .stats-grid {
+                grid-template-columns: repeat(2, 1fr);
+            }
+        }
+
+        @media (max-width: 500px) {
+            .probability-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .score {
+                font-size: 30px;
+            }
+
+            h1 {
+                font-size: 25px;
+            }
+
+            .panel {
+                padding: 15px;
+            }
+
+            .evidence-table {
+                font-size: 11px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+<div class="container">
+
+    <a class="back-link" href="{{ url_for('analyze', date=game_date) }}">
+    ← Back to matchup dashboard
+    </a>
+
+    {% if error %}
+        <div class="error">
+            <strong>Simulation could not be completed.</strong>
+            <p>{{ error }}</p>
+        </div>
+
+    {% elif game and simulation %}
+
+        <div class="header">
+            <div class="eyebrow">NBA-EDGE · Monte Carlo Engine</div>
+            <h1>Game Simulation</h1>
+            <div class="subtitle">
+                {{ game.away_team }} at {{ game.home_team }}
+                · {{ game.date }}
+                · {{ "{:,}".format(simulation.simulations) }} simulations
+            </div>
+        </div>
+
+        <div class="panel">
+            <div class="matchup">
+                <div>
+                    <div class="team-name">{{ game.away_team }}</div>
+                    <div class="score away-score">
+                        {{ simulation.away_projected_score }}
+                    </div>
+                    <div class="subtitle">Projected score</div>
+                </div>
+
+                <div class="versus">@</div>
+
+                <div>
+                    <div class="team-name">{{ game.home_team }}</div>
+                    <div class="score home-score">
+                        {{ simulation.home_projected_score }}
+                    </div>
+                    <div class="subtitle">Projected score</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="probability-grid">
+            <div class="probability-card">
+                <div class="probability-label">
+                    {{ game.home_team }} win probability
+                </div>
+                <div class="probability-value green">
+                    {{ simulation.home_win_probability }}%
+                </div>
+                <div class="probability-bar">
+                    <div class="home-bar"
+                         style="width: {{ simulation.home_win_probability }}%">
+                    </div>
+                </div>
+            </div>
+
+            <div class="probability-card">
+                <div class="probability-label">
+                    {{ game.away_team }} win probability
+                </div>
+                <div class="probability-value blue">
+                    {{ simulation.away_win_probability }}%
+                </div>
+                <div class="probability-bar">
+                    <div class="away-bar"
+                         style="width: {{ simulation.away_win_probability }}%">
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="stats-grid">
+            <div class="stat-card">
+                <div class="stat-label">Projected total</div>
+                <div class="stat-value">
+                    {{ simulation.projected_total }}
+                </div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-label">Projected margin</div>
+                <div class="stat-value">
+                    {{ "%+.1f"|format(simulation.projected_margin) }}
+                </div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-label">Expected possessions</div>
+                <div class="stat-value">
+                    {{ simulation.projected_possessions }}
+                </div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-label">Tie probability</div>
+                <div class="stat-value">
+                    {{ simulation.tie_probability }}%
+                </div>
+            </div>
+        </div>
+
+        <div class="chart-grid">
+            <div class="panel">
+                <h2 class="section-title">Winning Margin Distribution</h2>
+                <div class="chart-container">
+                    <canvas id="marginChart"></canvas>
+                </div>
+                <div class="notice">
+                    Percentage of simulated games falling into each
+                    winning-margin range. Positive margins favor the home team.
+                </div>
+            </div>
+
+            <div class="panel">
+                <h2 class="section-title">Projected Score Comparison</h2>
+                <div class="chart-container">
+                    <canvas id="scoreChart"></canvas>
+                </div>
+                <div class="notice">
+                    Average simulated score compared with the median
+                    simulated score for each team.
+                </div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2 class="section-title">Model Evidence Breakdown</h2>
+
+            <p class="subtitle">
+                Sample-adjusted inputs used to estimate each team's
+                offensive and defensive performance.
+            </p>
+
+            {% for team_name, metrics in [
+                (game.home_team, home_metrics),
+                (game.away_team, away_metrics)
+            ] %}
+
+                <h3>{{ team_name }}</h3>
+
+                <table class="evidence-table">
+                    <thead>
+                        <tr>
+                            <th>Evidence source</th>
+                            <th>Offensive rating</th>
+                            <th>Weight</th>
+                            <th>Games</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for key, label in [
+                            ("baseline", "Team baseline"),
+                            ("lineup", "Starting five"),
+                            ("similar", "Similar lineups"),
+                            ("exact", "Exact starting five"),
+                            ("h2h", "General head-to-head")
+                        ] %}
+
+                            {% set evidence =
+                                metrics.get("offense_evidence", {}).get(key) %}
+
+                            {% if evidence %}
+                                <tr>
+                                    <td>{{ label }}</td>
+                                    <td>{{ evidence.value }}</td>
+                                    <td>{{ (evidence.weight * 100)|round|int }}%</td>
+                                    <td>
+                                        {{ evidence.games if evidence.games is not none else "—" }}
+                                    </td>
+                                </tr>
+                            {% endif %}
+
+                        {% endfor %}
+                    </tbody>
+                </table>
+
+            {% endfor %}
+
+            <div class="notice">
+                Historical matchup samples are shrunk toward each team's
+                baseline using sample size. The listed weights are initial
+                model-development assumptions and have not yet been
+                calibrated through historical backtesting.
+            </div>
+        </div>
+
+        <script>
+            const marginData = {{ simulation.margin_distribution | tojson }};
+            const homeName = {{ game.home_team | tojson }};
+            const awayName = {{ game.away_team | tojson }};
+
+            const marginCtx = document.getElementById("marginChart");
+
+            new Chart(marginCtx, {
+                type: "bar",
+                data: {
+                    labels: marginData.map(item => item.label),
+                    datasets: [{
+                        label: "Simulated games (%)",
+                        data: marginData.map(item => item.percentage),
+                        backgroundColor: marginData.map(item =>
+                            item.lower >= 0
+                                ? "rgba(53, 201, 138, 0.75)"
+                                : "rgba(77, 145, 247, 0.75)"
+                        ),
+                        borderRadius: 4
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: {
+                            labels: { color: "#edf3fc" }
+                        }
+                    },
+                    scales: {
+                        x: {
+                            ticks: {
+                                color: "#91a1b8",
+                                maxRotation: 70,
+                                minRotation: 45
+                            },
+                            grid: { display: false }
+                        },
+                        y: {
+                            beginAtZero: true,
+                            ticks: { color: "#91a1b8" },
+                            grid: { color: "#293950" },
+                            title: {
+                                display: true,
+                                text: "Percentage of simulations",
+                                color: "#91a1b8"
+                            }
+                        }
+                    }
+                }
+            });
+
+            const scoreCtx = document.getElementById("scoreChart");
+
+            new Chart(scoreCtx, {
+                type: "bar",
+                data: {
+                    labels: [awayName, homeName],
+                    datasets: [
+                        {
+                            label: "Average score",
+                            data: [
+                                {{ simulation.away_projected_score }},
+                                {{ simulation.home_projected_score }}
+                            ],
+                            backgroundColor: [
+                                "rgba(77, 145, 247, 0.8)",
+                                "rgba(53, 201, 138, 0.8)"
+                            ],
+                            borderRadius: 6
+                        },
+                        {
+                            label: "Median score",
+                            data: [
+                                {{ simulation.away_median_score }},
+                                {{ simulation.home_median_score }}
+                            ],
+                            backgroundColor: "rgba(167, 139, 250, 0.8)",
+                            borderRadius: 6
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: {
+                            labels: { color: "#edf3fc" }
+                        }
+                    },
+                    scales: {
+                        x: {
+                            ticks: { color: "#edf3fc" },
+                            grid: { display: false }
+                        },
+                        y: {
+                            beginAtZero: true,
+                            ticks: { color: "#91a1b8" },
+                            grid: { color: "#293950" }
+                        }
+                    }
+                }
+            });
+        </script>
+
+    {% endif %}
+
+</div>
+</body>
+</html>
